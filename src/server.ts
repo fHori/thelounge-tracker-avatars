@@ -220,7 +220,8 @@ export function onServerStart(api: Api) {
 		return true;
 	});
 
-	// Someone opened a nick: look it up first. Answers once that's done
+	// Someone opened a nick: look it up first, or pressed Refresh on their profile
+	// (`refresh`): fetch it again. Answers once that's done
 	adv.rpc.register("want", async (ctx, input) => {
 		const args = argsObject(input);
 
@@ -247,7 +248,7 @@ export function onServerStart(api: Api) {
 
 		await Promise.all(
 			avatars.trackersFor(network, scope).map((tracker) => {
-				avatars.want(tracker, nick, 1);
+				avatars.want(tracker, nick, 1, args.refresh === true);
 				return avatars.settled(tracker, nick);
 			})
 		);

@@ -102,6 +102,7 @@ export const avatarLimits = {
 	lowPriorityMaxAgeMs: 60 * 60 * 1000,
 	jobTimeoutMs: 60 * 1000,
 	settleTimeoutMs: 10 * 1000,
+	refreshAgainMs: 10 * 1000,
 	loginPauseMs: 30 * 60 * 1000,
 	maxBackoffMs: 15 * 60 * 1000,
 	maxNickLength: 64,
@@ -262,8 +263,12 @@ class Avatars {
 		}
 	}
 
-	/** Queue a lookup unless the cache is still fresh. Priority 1 = someone opened this nick. */
-	want(tracker: string, nick: string, priority: 0 | 1) {
+	/**
+	 * Queue a lookup unless the cache is still fresh. Priority 1 = someone opened
+	 * this nick. With `refresh` (someone asked for it) only one of the last few
+	 * seconds counts as fresh.
+	 */
+	want(tracker: string, nick: string, priority: 0 | 1, refresh = false) {
 		if (!this.enabled || typeof nick !== "string" || !this.avatarUrlFor(tracker, nick)) {
 			return;
 		}
@@ -283,7 +288,11 @@ class Avatars {
 		if (entry) {
 			entry.seenAt = now;
 
-			if (this.isFresh(entry, now)) {
+			if (
+				refresh
+					? now - entry.fetchedAt < avatarLimits.refreshAgainMs
+					: this.isFresh(entry, now)
+			) {
 				return;
 			}
 		}
