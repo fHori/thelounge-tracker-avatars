@@ -1,0 +1,52 @@
+{
+  "name": "thelounge-tracker-avatars",
+  "version": "0.1.0",
+  "description": "Tracker profile pictures for The Lounge, fetched from public addresses or through your own tracker login, and cached on the server",
+  "author": "fHori",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fHori/thelounge-tracker-avatars.git"
+  },
+  "homepage": "https://github.com/fHori/thelounge-tracker-avatars#readme",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "server.js",
+  "files": [
+    "server.js",
+    "client.js"
+  ],
+  "thelounge": {
+    "supports": ">=4.4.3",
+    "api": [
+      "server"
+    ],
+    "client": "client.js",
+    "files": [
+      "client.js"
+    ]
+  },
+  "scripts": {
+    "build": "esbuild src/server.ts --bundle --platform=node --format=esm --target=node22 --outfile=server.js",
+    "format": "prettier --write .",
+    "lint": "eslint . --report-unused-disable-directives && prettier --list-different .",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.19.4",
+    "@typescript-eslint/eslint-plugin": "8.74.0",
+    "@typescript-eslint/parser": "8.74.0",
+    "esbuild": "0.28.2",
+    "eslint": "10.15.0",
+    "eslint-config-prettier": "10.1.8",
+    "globals": "17.14.0",
+    "prettier": "3.10.1",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
