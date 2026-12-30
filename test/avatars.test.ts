@@ -404,6 +404,25 @@ describe("Avatars", function () {
 			expect(avatars.getEntry("SP", "Juniper")).to.include({url: file, fetchedAt: now});
 		});
 
+		it("are fetched again when someone asks, though the cache is fresh", async function () {
+			directAnswer = {status: 200, contentType: "image/png", data: png};
+			avatars.want("SP", "Juniper", 1);
+			tick();
+			await Promise.resolve();
+			await Promise.resolve();
+			expect(avatars.getEntry("SP", "Juniper")?.status).toBe("ok");
+
+			// Pressed again at once: that's still the newest
+			avatars.want("SP", "Juniper", 1, true);
+			expect(avatars.getQueue()).toHaveLength(0);
+
+			now += avatarLimits.refreshAgainMs;
+			avatars.want("SP", "Juniper", 1);
+			expect(avatars.getQueue()).toHaveLength(0);
+			avatars.want("SP", "Juniper", 1, true);
+			expect(avatars.getQueue()).toHaveLength(1);
+		});
+
 		it("back off when blocked, and keep the job", async function () {
 			directAnswer = {status: 0};
 			avatars.want("SP", "Juniper", 0);

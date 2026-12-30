@@ -103,6 +103,7 @@ var avatarLimits = {
   lowPriorityMaxAgeMs: 60 * 60 * 1e3,
   jobTimeoutMs: 60 * 1e3,
   settleTimeoutMs: 10 * 1e3,
+  refreshAgainMs: 10 * 1e3,
   loginPauseMs: 30 * 60 * 1e3,
   maxBackoffMs: 15 * 60 * 1e3,
   maxNickLength: 64,
@@ -228,8 +229,12 @@ var Avatars = class {
       this.want(tracker, nick, 0);
     }
   }
-  /** Queue a lookup unless the cache is still fresh. Priority 1 = someone opened this nick. */
-  want(tracker, nick, priority) {
+  /**
+   * Queue a lookup unless the cache is still fresh. Priority 1 = someone opened
+   * this nick. With `refresh` (someone asked for it) only one of the last few
+   * seconds counts as fresh.
+   */
+  want(tracker, nick, priority, refresh = false) {
     if (!this.enabled || typeof nick !== "string" || !this.avatarUrlFor(tracker, nick)) {
       return;
     }
@@ -241,7 +246,7 @@ var Avatars = class {
     const entry = this.entries.get(key);
     if (entry) {
       entry.seenAt = now;
-      if (this.isFresh(entry, now)) {
+      if (refresh ? now - entry.fetchedAt < avatarLimits.refreshAgainMs : this.isFresh(entry, now)) {
         return;
       }
     }
@@ -966,7 +971,7 @@ function onServerStart(api) {
     const scope = !chan ? void 0 : chan.type === "query" ? { query: true } : { channel: chan.name };
     await Promise.all(
       avatars_default.trackersFor(network, scope).map((tracker) => {
-        avatars_default.want(tracker, nick, 1);
+        avatars_default.want(tracker, nick, 1, args.refresh === true);
         return avatars_default.settled(tracker, nick);
       })
     );

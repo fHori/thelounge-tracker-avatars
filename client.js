@@ -6,7 +6,8 @@
  *    of the tracker they're from. It, or the theme, shows them.
  * 2. Relays the server's fetch jobs to the userscript (served by this package
  *    from your Lounge) and sends back what it fetched.
- * 3. Opening a nick asks the server to look it up first, and your own nick
+ * 3. Opening a nick asks the server to look it up first, Refresh on a profile
+ *    to fetch it again whatever the cache says, and your own nick
  *    on each network is looked up too, for themes that show who you are.
  */
 
@@ -226,18 +227,27 @@ export default function setup(api) {
 
 	// --- Opening a nick: look it up first ---
 
-	api.hooks.register("nick.open", ({nick, network, channel}) => {
-		if (network && hasAvatars(network)) {
-			const done = api
-				.rpc("want", {
-					network: network.uuid,
-					nick,
-					channel: channel?.name,
-				})
-				.catch(() => {});
+	const want = ({nick, network, channel}, refresh) => {
+		if (!network || !hasAvatars(network)) {
+			return undefined;
+		}
 
+		return api
+			.rpc("want", {network: network.uuid, nick, channel: channel?.name, refresh})
+			.catch(() => {});
+	};
+
+	api.hooks.register("nick.open", (opened) => {
+		const done = want(opened, false);
+
+		if (done) {
 			// Themes can show it's on its way
-			api.avatars.loading?.(network.uuid, nick, done);
+			api.avatars.loading?.(opened.network.uuid, opened.nick, done);
 		}
 	});
+
+	// Refresh on their profile: fetch the picture again, whatever the cache says
+	if (api.has("hook:profile.refresh")) {
+		api.hooks.register("profile.refresh", (opened) => want(opened, true));
+	}
 }
