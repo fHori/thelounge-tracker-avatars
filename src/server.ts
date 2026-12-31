@@ -9,7 +9,7 @@ import avatars, {
 	type AvatarUpdate,
 } from "./avatars.js";
 import {fetchDirect} from "./direct.js";
-import {buildUserscript} from "./userscript.js";
+import {buildUserscript, userscriptVersion} from "./userscript.js";
 import {avatarUrlsFrom} from "./presets.js";
 
 /*
@@ -187,6 +187,18 @@ export function onServerStart(api: Api) {
 
 	adv.events.on("socket:disconnect", (e) => avatars.unregisterFetcher(e.socketId));
 
+	// Avatar addresses the userscript fetches: every user's trackers that need a login
+	const userscriptUrls = () => {
+		const urls = avatarUrls();
+		const used = adv.users
+			.list()
+			.flatMap((u) => u.networks.flatMap((n) => n.trackers))
+			.map((t) => urls[t.id])
+			.filter((s) => s && !s.direct)
+			.map((s) => s.url);
+		return [...new Set(used)];
+	};
+
 	// Which of a user's trackers have avatars, and the avatars cached for them
 	adv.rpc.register("list", (ctx) => ({
 		trackers: [
@@ -208,6 +220,8 @@ export function onServerStart(api: Api) {
 				)
 			),
 		],
+		// What the userscript in the browser should be, to tell when it's outdated
+		userscriptVersion: userscriptVersion(userscriptUrls(), version),
 		avatars: avatars.listFor({networks: ctx.client.networks}),
 	}));
 
@@ -301,16 +315,9 @@ export function onServerStart(api: Api) {
 			typeof configured === "string" && configured
 				? configured
 				: `${req.protocol}://${req.get("host")}${base}`;
-		const urls = avatarUrls();
-		const used = adv.users
-			.list()
-			.flatMap((u) => u.networks.flatMap((n) => n.trackers))
-			.map((t) => urls[t.id])
-			.filter((s) => s && !s.direct)
-			.map((s) => s.url);
 		const script = buildUserscript({
 			origin,
-			avatarUrls: [...new Set(used)],
+			avatarUrls: userscriptUrls(),
 			version,
 			scriptUrl: `${origin.replace(/\/+$/, "")}/packages/thelounge-tracker-avatars/x/userscript.user.js`,
 		});

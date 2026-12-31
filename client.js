@@ -24,7 +24,15 @@ export default function setup(api) {
 	const {view} = api;
 	const {h, reactive, watch} = api.vue;
 	// For the userscript's place in the settings
-	const userscript = reactive({trackers: [], installed: false, copied: ""});
+	const userscript = reactive({
+		trackers: [],
+		installed: false,
+		version: "", // of the installed one; ones before 0.2.0 don't tell
+		latest: "",
+		copied: "",
+	});
+	const outdated = () =>
+		userscript.installed && !!userscript.latest && userscript.version !== userscript.latest;
 	const avatars = new Map(); // tracker id → nick (lowercased) → url
 	let avatarTrackers = new Set(); // ids of trackers with avatars (from the server)
 
@@ -122,6 +130,8 @@ export default function setup(api) {
 				userscript.trackers = Array.isArray(list?.browserTrackers)
 					? list.browserTrackers.filter((name) => typeof name === "string")
 					: [];
+				userscript.latest =
+					typeof list?.userscriptVersion === "string" ? list.userscriptVersion : "";
 				avatars.clear();
 				api.avatars.clear();
 				apply(list?.avatars);
@@ -160,6 +170,7 @@ export default function setup(api) {
 		if (d && Array.isArray(d.hosts)) {
 			fetcherHosts = d.hosts.filter((h) => typeof h === "string").slice(0, 16);
 			userscript.installed = true;
+			userscript.version = typeof d.version === "string" ? d.version : "";
 			offerFetcher();
 		}
 	});
@@ -289,9 +300,11 @@ export default function setup(api) {
 										h(
 											"div",
 											{class: "setting-row-description"},
-											userscript.installed
-												? `Installed in this browser. Stay logged in to ${userscript.trackers.join(", ")}.`
-												: `Fetches pictures from ${userscript.trackers.join(", ")} through your login there. Needs Tampermonkey or Violentmonkey.`
+											outdated()
+												? "Update available. If you pasted it, paste the new copy over it."
+												: userscript.installed
+													? `Installed in this browser. Stay logged in to ${userscript.trackers.join(", ")}.`
+													: `Fetches pictures from ${userscript.trackers.join(", ")} through your login there. Needs Tampermonkey or Violentmonkey.`
 										),
 									]),
 									h("div", {class: "ui-row-actions"}, [
@@ -314,7 +327,11 @@ export default function setup(api) {
 												target: "_blank",
 												rel: "noopener",
 											},
-											userscript.installed ? "Reinstall" : "Install"
+											outdated()
+												? "Update"
+												: userscript.installed
+													? "Reinstall"
+													: "Install"
 										),
 									]),
 								]),

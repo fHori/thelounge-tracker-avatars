@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {buildUserscript, fetchRules} from "../src/userscript.js";
+import {buildUserscript, fetchRules, userscriptVersion} from "../src/userscript.js";
 
 const seedpool = "https://seedpool.org/authenticated-images/user-avatars/{nick}";
 
@@ -23,6 +23,21 @@ describe("userscript", function () {
 		expect(script).to.contain(
 			'const ALLOWED_PREFIXES = ["https://seedpool.org/authenticated-images/user-avatars/"]'
 		);
+	});
+
+	it("tells the Lounge its version, the same on every address", function () {
+		const version = userscriptVersion([seedpool], "0.2.0")!;
+
+		for (const origin of ["https://irc.example.org", "http://10.0.0.2:9000/lounge"]) {
+			const script = buildUserscript({origin, avatarUrls: [seedpool], version: "0.2.0"})!;
+			expect(script).to.contain(`// @version      ${version}\n`);
+			expect(script).to.contain(`const VERSION = "${version}";`);
+		}
+
+		expect(userscriptVersion([seedpool, "https://other.example/{nick}"], "0.2.0")).not.to.equal(
+			version
+		);
+		expect(userscriptVersion([], "0.2.0")).to.equal(null);
 	});
 
 	it("takes host and prefix from each avatar address, https only", function () {

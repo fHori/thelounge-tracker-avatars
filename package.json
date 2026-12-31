@@ -1,6 +1,6 @@
 {
   "name": "thelounge-tracker-avatars",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Tracker profile pictures for The Lounge, fetched from public addresses or through your own tracker login, and cached on the server",
   "author": "fHori",
   "repository": {
