@@ -72,9 +72,9 @@ Your Lounge makes the userscript for you: it only runs on your Lounge's address 
 2. In the Lounge, open **Settings → Trackers** and press **Install** under Profile pictures (or open `https://<your-lounge>/packages/thelounge-tracker-avatars/x/userscript.user.js`).
 3. Stay logged in to the tracker in the same browser. Avatars fill in as people talk; clicking a nick looks it up first.
 
-If pressing **Install** only shows the script's text, your Lounge is probably behind a proxy with its own login, which the userscript manager doesn't have. Press **Copy** instead and paste it into a new script in the manager. It won't update itself then: copy it again when your trackers change.
+If pressing **Install** only shows the script's text, your Lounge is probably behind a proxy with its own login, which the userscript manager doesn't have. Press **Copy** instead and paste it into a new script in the manager. It can't update itself then.
 
-The script updates itself from your Lounge when your trackers change. It never fetches more than one image every 10 seconds, and the server pauses its queue when you're not logged in to the tracker. Phones and browsers without the script still show the cached avatars.
+**Settings → Trackers** says **Update available** when the script in your browser isn't the one your Lounge makes now, for example after your trackers change. The script never fetches more than one image every 10 seconds, and the server pauses its queue when you're not logged in to the tracker. Phones and browsers without the script still show the cached avatars.
 
 If The Lounge is behind a reverse proxy and the script's `@match` shows the wrong address, set `publicUrl`.
 

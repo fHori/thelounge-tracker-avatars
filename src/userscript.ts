@@ -41,7 +41,32 @@ export function fetchRules(avatarUrls: string[]) {
 	return {hosts: [...hosts].sort(), prefixes: [...prefixes].sort()};
 }
 
+/**
+ * The version a script for these addresses has, on any Lounge address. It ends in
+ * a hash of the script, so it changes with the trackers and with the code.
+ */
+export function userscriptVersion(avatarUrls: string[], version: string): string | null {
+	const script = render({origin: "https://lounge.example", avatarUrls, version: ""});
+
+	if (!script) {
+		return null;
+	}
+
+	let hash = 0;
+
+	for (const c of script) {
+		hash = (hash * 31 + c.charCodeAt(0)) % 1000000007;
+	}
+
+	return `${version}.${hash}`;
+}
+
 export function buildUserscript(options: UserscriptOptions): string | null {
+	const version = userscriptVersion(options.avatarUrls, options.version);
+	return version && render({...options, version});
+}
+
+function render(options: UserscriptOptions): string | null {
 	const origin = options.origin.replace(/\/+$/, "");
 
 	if (!safeOrigin.test(origin)) {
@@ -54,13 +79,6 @@ export function buildUserscript(options: UserscriptOptions): string | null {
 		return null;
 	}
 
-	// The version changes with the trackers, so managers pick up a new list
-	let hash = 0;
-
-	for (const c of [...hosts, ...prefixes].join(" ")) {
-		hash = (hash * 31 + c.charCodeAt(0)) % 100000;
-	}
-
 	const scriptUrl =
 		options.scriptUrl && safeOrigin.test(options.scriptUrl.replace(/\.user\.js$/, ""))
 			? options.scriptUrl
@@ -70,7 +88,7 @@ export function buildUserscript(options: UserscriptOptions): string | null {
 		"// ==UserScript==",
 		"// @name         Tracker avatars for The Lounge",
 		`// @namespace    ${origin}`,
-		`// @version      ${options.version}.${hash}`,
+		`// @version      ${options.version}`,
 		"// @description  Lets your Lounge fetch tracker profile pictures through your own tracker login. The server decides what to fetch, keeps it slow and caches the images.",
 		`// @match        ${origin}/*`,
 		...hosts.map((h) => `// @connect      ${h}`),
@@ -96,6 +114,7 @@ export function buildUserscript(options: UserscriptOptions): string | null {
 		return;
 	}
 
+	const VERSION = ${JSON.stringify(options.version)};
 	const HOSTS = ${JSON.stringify(hosts)};
 	const ALLOWED_PREFIXES = ${JSON.stringify(prefixes)};
 	const MIN_GAP_MS = 10000;
@@ -105,7 +124,7 @@ export function buildUserscript(options: UserscriptOptions): string | null {
 
 	const send = (name, payload) =>
 		window.dispatchEvent(new CustomEvent(name, {detail: JSON.stringify(payload)}));
-	const announce = () => send("tl-avatar-fetcher-ready", {hosts: HOSTS});
+	const announce = () => send("tl-avatar-fetcher-ready", {hosts: HOSTS, version: VERSION});
 
 	const header = (raw, name) => {
 		const m = new RegExp("^" + name + ":\\\\s*(.*)$", "im").exec(raw || "");

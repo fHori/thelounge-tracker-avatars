@@ -732,7 +732,22 @@ function fetchRules(avatarUrls) {
   }
   return { hosts: [...hosts].sort(), prefixes: [...prefixes].sort() };
 }
+function userscriptVersion(avatarUrls, version2) {
+  const script = render({ origin: "https://lounge.example", avatarUrls, version: "" });
+  if (!script) {
+    return null;
+  }
+  let hash = 0;
+  for (const c of script) {
+    hash = (hash * 31 + c.charCodeAt(0)) % 1000000007;
+  }
+  return `${version2}.${hash}`;
+}
 function buildUserscript(options) {
+  const version2 = userscriptVersion(options.avatarUrls, options.version);
+  return version2 && render({ ...options, version: version2 });
+}
+function render(options) {
   const origin = options.origin.replace(/\/+$/, "");
   if (!safeOrigin.test(origin)) {
     return null;
@@ -741,16 +756,12 @@ function buildUserscript(options) {
   if (hosts.length === 0) {
     return null;
   }
-  let hash = 0;
-  for (const c of [...hosts, ...prefixes].join(" ")) {
-    hash = (hash * 31 + c.charCodeAt(0)) % 1e5;
-  }
   const scriptUrl = options.scriptUrl && safeOrigin.test(options.scriptUrl.replace(/\.user\.js$/, "")) ? options.scriptUrl : null;
   const meta = [
     "// ==UserScript==",
     "// @name         Tracker avatars for The Lounge",
     `// @namespace    ${origin}`,
-    `// @version      ${options.version}.${hash}`,
+    `// @version      ${options.version}`,
     "// @description  Lets your Lounge fetch tracker profile pictures through your own tracker login. The server decides what to fetch, keeps it slow and caches the images.",
     `// @match        ${origin}/*`,
     ...hosts.map((h) => `// @connect      ${h}`),
@@ -775,6 +786,7 @@ function buildUserscript(options) {
 		return;
 	}
 
+	const VERSION = ${JSON.stringify(options.version)};
 	const HOSTS = ${JSON.stringify(hosts)};
 	const ALLOWED_PREFIXES = ${JSON.stringify(prefixes)};
 	const MIN_GAP_MS = 10000;
@@ -784,7 +796,7 @@ function buildUserscript(options) {
 
 	const send = (name, payload) =>
 		window.dispatchEvent(new CustomEvent(name, {detail: JSON.stringify(payload)}));
-	const announce = () => send("tl-avatar-fetcher-ready", {hosts: HOSTS});
+	const announce = () => send("tl-avatar-fetcher-ready", {hosts: HOSTS, version: VERSION});
 
 	const header = (raw, name) => {
 		const m = new RegExp("^" + name + ":\\\\s*(.*)$", "im").exec(raw || "");
@@ -956,6 +968,11 @@ function onServerStart(api) {
     );
   });
   adv.events.on("socket:disconnect", (e) => avatars_default.unregisterFetcher(e.socketId));
+  const userscriptUrls = () => {
+    const urls = avatarUrls();
+    const used = adv.users.list().flatMap((u) => u.networks.flatMap((n) => n.trackers)).map((t) => urls[t.id]).filter((s) => s && !s.direct).map((s) => s.url);
+    return [...new Set(used)];
+  };
   adv.rpc.register("list", (ctx) => ({
     trackers: [
       ...new Set(
@@ -972,6 +989,8 @@ function onServerStart(api) {
         )
       )
     ],
+    // What the userscript in the browser should be, to tell when it's outdated
+    userscriptVersion: userscriptVersion(userscriptUrls(), version),
     avatars: avatars_default.listFor({ networks: ctx.client.networks })
   }));
   adv.rpc.register("fetcher", (ctx, args) => {
@@ -1034,11 +1053,9 @@ function onServerStart(api) {
     const configured = settings().publicUrl;
     const base = String(req.originalUrl || "").split("/packages/")[0];
     const origin = typeof configured === "string" && configured ? configured : `${req.protocol}://${req.get("host")}${base}`;
-    const urls = avatarUrls();
-    const used = adv.users.list().flatMap((u) => u.networks.flatMap((n) => n.trackers)).map((t) => urls[t.id]).filter((s) => s && !s.direct).map((s) => s.url);
     const script = buildUserscript({
       origin,
-      avatarUrls: [...new Set(used)],
+      avatarUrls: userscriptUrls(),
       version,
       scriptUrl: `${origin.replace(/\/+$/, "")}/packages/thelounge-tracker-avatars/x/userscript.user.js`
     });
