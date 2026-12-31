@@ -198,6 +198,16 @@ export function onServerStart(api: Api) {
 				)
 			),
 		],
+		// Names of the ones only a browser with the userscript can fetch
+		browserTrackers: [
+			...new Set(
+				ctx.client.networks.flatMap((n) =>
+					n.trackers
+						.filter((t) => avatarUrls()[t.id] && !avatarUrls()[t.id].direct)
+						.map((t) => adv.trackers.get(t.id)?.name ?? t.id)
+				)
+			),
+		],
 		avatars: avatars.listFor({networks: ctx.client.networks}),
 	}));
 
@@ -207,6 +217,11 @@ export function onServerStart(api: Api) {
 			adv.push.toSocket(ctx.socketId, "fetch", job)
 		);
 		return true;
+	});
+
+	adv.rpc.register("part", (ctx, input) => {
+		const args = argsObject(input);
+		return avatars.handlePart(ctx.socketId, args?.id, args?.data as AvatarResult["data"]);
 	});
 
 	adv.rpc.register("result", (ctx, args) => {
@@ -221,7 +236,7 @@ export function onServerStart(api: Api) {
 	});
 
 	// Someone opened a nick: look it up first, or pressed Refresh on their profile
-	// (`refresh`): fetch it again. Answers once that's done
+	// (`refresh`): fetch it again. Answers once that's done; false if it wasn't
 	adv.rpc.register("want", async (ctx, input) => {
 		const args = argsObject(input);
 
@@ -246,14 +261,17 @@ export function onServerStart(api: Api) {
 				? {query: true}
 				: {channel: chan.name};
 
+		const refresh = args.refresh === true;
+		const trackers = avatars.trackersFor(network, scope);
+
 		await Promise.all(
-			avatars.trackersFor(network, scope).map((tracker) => {
-				avatars.want(tracker, nick, 1, args.refresh === true);
-				return avatars.settled(tracker, nick);
+			trackers.map((tracker) => {
+				avatars.want(tracker, nick, 1, refresh);
+				return avatars.settled(tracker, nick, refresh);
 			})
 		);
 
-		return true;
+		return !refresh || !trackers.some((tracker) => avatars.isLookingUp(tracker, nick));
 	});
 
 	// Public routes (no Lounge login): the images and the userscript

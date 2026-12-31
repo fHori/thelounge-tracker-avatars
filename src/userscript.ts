@@ -99,7 +99,7 @@ export function buildUserscript(options: UserscriptOptions): string | null {
 	const HOSTS = ${JSON.stringify(hosts)};
 	const ALLOWED_PREFIXES = ${JSON.stringify(prefixes)};
 	const MIN_GAP_MS = 10000;
-	const MAX_BYTES = 512 * 1024;
+	const MAX_BYTES = 3 * 1024 * 1024;
 
 	let lastFetchAt = 0;
 

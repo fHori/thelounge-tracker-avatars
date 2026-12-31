@@ -69,8 +69,10 @@ Only for trackers whose avatars need a login.
 Your Lounge makes the userscript for you: it only runs on your Lounge's address and may only fetch the avatar addresses of your trackers.
 
 1. Install a userscript manager (Tampermonkey or Violentmonkey). In recent Chrome, turn on "Allow user scripts" in the extension's details.
-2. Open `https://<your-lounge>/packages/thelounge-tracker-avatars/x/userscript.user.js` and install it.
+2. In the Lounge, open **Settings → Trackers** and press **Install** under Profile pictures (or open `https://<your-lounge>/packages/thelounge-tracker-avatars/x/userscript.user.js`).
 3. Stay logged in to the tracker in the same browser. Avatars fill in as people talk; clicking a nick looks it up first.
+
+If pressing **Install** only shows the script's text, your Lounge is probably behind a proxy with its own login, which the userscript manager doesn't have. Press **Copy** instead and paste it into a new script in the manager. It won't update itself then: copy it again when your trackers change.
 
 The script updates itself from your Lounge when your trackers change. It never fetches more than one image every 10 seconds, and the server pauses its queue when you're not logged in to the tracker. Phones and browsers without the script still show the cached avatars.
 
