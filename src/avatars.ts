@@ -86,7 +86,12 @@ type Fetcher = {
 };
 
 // `socketId` is null for jobs the server does itself
-type Pending = {job: Job; socketId: string | null; timer: NodeJS.Timeout};
+type Pending = {
+	job: Job;
+	socketId: string | null;
+	timer: NodeJS.Timeout;
+	parts?: Buffer[];
+};
 
 // What the server needs to know about users and their networks
 export type AvatarUser = {
@@ -96,12 +101,12 @@ export type AvatarUser = {
 };
 
 export const avatarLimits = {
-	maxBytes: 512 * 1024, // socket.io's default frame limit is ~1 MB
+	maxBytes: 3 * 1024 * 1024, // sent in parts: a message to The Lounge is at most ~1 MB
 	maxQueue: 200,
 	maxLowPriorityQueue: 100,
 	lowPriorityMaxAgeMs: 60 * 60 * 1000,
 	jobTimeoutMs: 60 * 1000,
-	settleTimeoutMs: 10 * 1000,
+	settleTimeoutMs: 9 * 1000, // The Lounge's Refresh waits ten
 	refreshAgainMs: 10 * 1000,
 	loginPauseMs: 30 * 60 * 1000,
 	maxBackoffMs: 15 * 60 * 1000,
@@ -320,18 +325,23 @@ class Avatars {
 		this.queue.set(key, {key, tracker, nick, priority, queuedAt: now});
 	}
 
+	/** Whether a lookup is waiting for its turn or an answer. */
+	isLookingUp(tracker: string, nick: string) {
+		const key = `${tracker}:${nick.toLowerCase()}`;
+		return this.queue.has(key) || [...this.pending.values()].some((p) => p.job.key === key);
+	}
+
 	/**
 	 * Resolves once the lookup of a public avatar has an answer, right away when
-	 * none runs. Ones a browser fetches can take minutes, so they aren't waited for.
+	 * none runs. Ones a browser fetches can take minutes, so they're only waited
+	 * for with `browser`, and when there is one to fetch them.
 	 */
-	settled(tracker: string, nick: string): Promise<void> {
+	settled(tracker: string, nick: string, browser = false): Promise<void> {
 		const key = `${tracker}:${nick.toLowerCase()}`;
-		const runs =
-			this.queue.has(key) || [...this.pending.values()].some((p) => p.job.key === key);
 
 		if (
-			!runs ||
-			!this.deps.source(tracker)?.direct ||
+			!this.isLookingUp(tracker, nick) ||
+			!(this.deps.source(tracker)?.direct || (browser && this.hasFetcher(tracker, nick))) ||
 			this.now() < (this.pausedUntil.get(tracker) || 0)
 		) {
 			return Promise.resolve();
@@ -551,11 +561,11 @@ class Avatars {
 	}
 
 	// A fetcher that can reach the host, belongs to a user on one of the tracker's networks, and is idle
-	private pickFetcher(tracker: string, host: string) {
+	private pickFetcher(tracker: string, host: string, orBusy = false) {
 		const users = this.users();
 
 		for (const f of this.fetchers.values()) {
-			if (f.busy || !f.hosts.has(host)) {
+			if ((f.busy && !orBusy) || !f.hosts.has(host)) {
 				continue;
 			}
 
@@ -567,6 +577,14 @@ class Avatars {
 		}
 
 		return undefined;
+	}
+
+	private hasFetcher(tracker: string, nick: string) {
+		const url = this.avatarUrlFor(tracker, nick);
+		return (
+			url !== null &&
+			this.pickFetcher(tracker, new URL(url).hostname.toLowerCase(), true) !== undefined
+		);
 	}
 
 	private timeout(id: string) {
@@ -590,6 +608,26 @@ class Avatars {
 		if (!this.queue.has(job.key)) {
 			this.queue.set(job.key, {...job, queuedAt: this.now()});
 		}
+	}
+
+	/** A piece of an image too big for one message; they come in order, before the result. */
+	handlePart(socketId: string, id: unknown, data: AvatarResult["data"]) {
+		const p = typeof id === "string" ? this.pending.get(id) : undefined;
+		const part = toBuffer(data);
+
+		if (!p || p.socketId !== socketId || !part) {
+			return false;
+		}
+
+		const parts = (p.parts ??= []);
+		const size = parts.reduce((sum, b) => sum + b.length, part.length);
+
+		if (size > avatarLimits.maxBytes) {
+			return false;
+		}
+
+		parts.push(part);
+		return true;
 	}
 
 	/** What a fetcher (or the server: null) got back. Only accepted from where the job went. */
@@ -654,7 +692,7 @@ class Avatars {
 		}
 
 		if (status === 200) {
-			const data = toBuffer(result.data);
+			const data = p.parts ? Buffer.concat(p.parts) : toBuffer(result.data);
 			const kind =
 				data && data.length <= maxBytes ? imageTypes.find((t) => t.test(data)) : undefined;
 

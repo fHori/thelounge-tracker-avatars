@@ -11,6 +11,7 @@
  *    on each network is looked up too, for themes that show who you are.
  */
 
+const partBytes = 512 * 1024;
 const imagePath = /^packages\/thelounge-tracker-avatars\/x\/img\/[a-f0-9]{32}\.(png|jpg|gif|webp)$/;
 
 export default function setup(api) {
@@ -21,7 +22,9 @@ export default function setup(api) {
 	}
 
 	const {view} = api;
-	const {watch} = api.vue;
+	const {h, reactive, watch} = api.vue;
+	// For the userscript's place in the settings
+	const userscript = reactive({trackers: [], installed: false, copied: ""});
 	const avatars = new Map(); // tracker id → nick (lowercased) → url
 	let avatarTrackers = new Set(); // ids of trackers with avatars (from the server)
 
@@ -116,6 +119,9 @@ export default function setup(api) {
 		api.rpc("list").then(
 			(list) => {
 				avatarTrackers = new Set(Array.isArray(list?.trackers) ? list.trackers : []);
+				userscript.trackers = Array.isArray(list?.browserTrackers)
+					? list.browserTrackers.filter((name) => typeof name === "string")
+					: [];
 				avatars.clear();
 				api.avatars.clear();
 				apply(list?.avatars);
@@ -153,6 +159,7 @@ export default function setup(api) {
 
 		if (d && Array.isArray(d.hosts)) {
 			fetcherHosts = d.hosts.filter((h) => typeof h === "string").slice(0, 16);
+			userscript.installed = true;
 			offerFetcher();
 		}
 	});
@@ -214,6 +221,24 @@ export default function setup(api) {
 
 		const str = (v) => (typeof v === "string" ? v.slice(0, 2048) : undefined);
 		const dataUrl = typeof result.dataUrl === "string" ? result.dataUrl : "";
+		let data = dataUrl ? dataUrlToArrayBuffer(dataUrl) : undefined;
+
+		// A message to The Lounge can be 1 MB at most
+		if (data && data.byteLength > partBytes) {
+			try {
+				for (let at = 0; at < data.byteLength; at += partBytes) {
+					const part = data.slice(at, at + partBytes);
+
+					if ((await api.rpc("part", {id: job.id, data: part})) !== true) {
+						return;
+					}
+				}
+			} catch {
+				return; // The server gives the job out again
+			}
+
+			data = undefined;
+		}
 
 		api.rpc("result", {
 			id: job.id,
@@ -221,9 +246,82 @@ export default function setup(api) {
 			contentType: str(result.contentType),
 			lastModified: str(result.lastModified),
 			finalUrl: str(result.finalUrl),
-			data: dataUrl ? dataUrlToArrayBuffer(dataUrl) : undefined,
+			data,
 		}).catch(() => {});
 	});
+
+	// --- Settings → Trackers: the userscript ---
+
+	const userscriptUrl = "packages/thelounge-tracker-avatars/x/userscript.user.js";
+
+	// Behind a proxy with its own login, a userscript manager can't download the
+	// script to install it; this page can
+	const copyUserscript = async () => {
+		try {
+			const res = await fetch(userscriptUrl, {cache: "no-store"});
+			const text = await res.text();
+
+			if (!res.ok || !text.startsWith("// ==UserScript==")) {
+				throw new Error("not the userscript");
+			}
+
+			await navigator.clipboard.writeText(text);
+			userscript.copied = "Copied";
+		} catch {
+			userscript.copied = "Couldn't copy";
+		}
+
+		setTimeout(() => (userscript.copied = ""), 2500);
+	};
+
+	if (api.has("slot:settings.trackers")) {
+		api.slots.register("settings.trackers", {
+			name: "TrackerAvatarsUserscript",
+			setup: () => () =>
+				userscript.trackers.length === 0
+					? null
+					: h("section", {class: "setting-section"}, [
+							h("h2", {class: "setting-section-title"}, "Profile pictures"),
+							h("div", {class: "setting-section-body"}, [
+								h("div", {class: "setting-row"}, [
+									h("div", {class: "setting-row-text"}, [
+										h("div", {class: "setting-row-label"}, "Userscript"),
+										h(
+											"div",
+											{class: "setting-row-description"},
+											userscript.installed
+												? `Installed in this browser. Stay logged in to ${userscript.trackers.join(", ")}.`
+												: `Fetches pictures from ${userscript.trackers.join(", ")} through your login there. Needs Tampermonkey or Violentmonkey.`
+										),
+									]),
+									h("div", {class: "ui-row-actions"}, [
+										h(
+											"button",
+											{
+												type: "button",
+												class: "btn btn-small",
+												title: "To paste into a new script, if Install shows only text",
+												"aria-live": "polite",
+												onClick: copyUserscript,
+											},
+											userscript.copied || "Copy"
+										),
+										h(
+											"a",
+											{
+												class: "btn btn-small",
+												href: userscriptUrl,
+												target: "_blank",
+												rel: "noopener",
+											},
+											userscript.installed ? "Reinstall" : "Install"
+										),
+									]),
+								]),
+							]),
+						]),
+		});
+	}
 
 	// --- Opening a nick: look it up first ---
 

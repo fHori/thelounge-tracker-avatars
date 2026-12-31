@@ -305,6 +305,40 @@ describe("Avatars", function () {
 		).to.deep.equal([]);
 	});
 
+	it("takes a big image in parts, from the browser that fetches it only", function () {
+		avatars.want("SP", "Juniper", 1);
+		register();
+		tick();
+		const {id} = jobs[0].job;
+		const big = Buffer.concat([png, Buffer.alloc(2 * 1024 * 1024)]);
+		const half = big.length / 2;
+
+		expect(avatars.handlePart("s2", id, big.subarray(0, half))).to.equal(false);
+		expect(avatars.handlePart("s1", id, big.subarray(0, half))).to.equal(true);
+		expect(avatars.handlePart("s1", id, big.subarray(half))).to.equal(true);
+		expect(avatars.handlePart("s1", id, big)).to.equal(false);
+		avatars.handleResult("s1", {id, status: 200, contentType: "image/png"});
+
+		const file = avatars.getEntry("SP", "Juniper")!.file!;
+		expect(fs.readFileSync(path.join(dir, file)).equals(big)).to.equal(true);
+	});
+
+	it("waits for a browser's lookup when asked to, if there is a browser for it", async function () {
+		avatars.want("SP", "Juniper", 1);
+		await avatars.settled("SP", "Juniper", true);
+		expect(avatars.isLookingUp("SP", "Juniper")).to.equal(true);
+
+		register();
+		let done = false;
+		const wait = avatars.settled("SP", "Juniper", true).then(() => (done = true));
+		tick();
+		await Promise.resolve();
+		expect(done).to.equal(false);
+		avatars.handleResult("s1", {id: jobs[0].job.id, status: 200, data: png});
+		await wait;
+		expect(avatars.isLookingUp("SP", "Juniper")).to.equal(false);
+	});
+
 	it("pauses the tracker when the browser isn't logged in, and keeps the job", function () {
 		avatars.want("SP", "Juniper", 1);
 		register();

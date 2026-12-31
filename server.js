@@ -96,13 +96,14 @@ async function readLimited(res) {
 // src/avatars.ts
 var imagePath = "packages/thelounge-tracker-avatars/x/img/";
 var avatarLimits = {
-  maxBytes: 512 * 1024,
-  // socket.io's default frame limit is ~1 MB
+  maxBytes: 3 * 1024 * 1024,
+  // sent in parts: a message to The Lounge is at most ~1 MB
   maxQueue: 200,
   maxLowPriorityQueue: 100,
   lowPriorityMaxAgeMs: 60 * 60 * 1e3,
   jobTimeoutMs: 60 * 1e3,
-  settleTimeoutMs: 10 * 1e3,
+  settleTimeoutMs: 9 * 1e3,
+  // The Lounge's Refresh waits ten
   refreshAgainMs: 10 * 1e3,
   loginPauseMs: 30 * 60 * 1e3,
   maxBackoffMs: 15 * 60 * 1e3,
@@ -264,14 +265,19 @@ var Avatars = class {
     }
     this.queue.set(key, { key, tracker, nick, priority, queuedAt: now });
   }
+  /** Whether a lookup is waiting for its turn or an answer. */
+  isLookingUp(tracker, nick) {
+    const key = `${tracker}:${nick.toLowerCase()}`;
+    return this.queue.has(key) || [...this.pending.values()].some((p) => p.job.key === key);
+  }
   /**
    * Resolves once the lookup of a public avatar has an answer, right away when
-   * none runs. Ones a browser fetches can take minutes, so they aren't waited for.
+   * none runs. Ones a browser fetches can take minutes, so they're only waited
+   * for with `browser`, and when there is one to fetch them.
    */
-  settled(tracker, nick) {
+  settled(tracker, nick, browser = false) {
     const key = `${tracker}:${nick.toLowerCase()}`;
-    const runs = this.queue.has(key) || [...this.pending.values()].some((p) => p.job.key === key);
-    if (!runs || !this.deps.source(tracker)?.direct || this.now() < (this.pausedUntil.get(tracker) || 0)) {
+    if (!this.isLookingUp(tracker, nick) || !(this.deps.source(tracker)?.direct || browser && this.hasFetcher(tracker, nick)) || this.now() < (this.pausedUntil.get(tracker) || 0)) {
       return Promise.resolve();
     }
     return new Promise((resolve) => {
@@ -426,10 +432,10 @@ var Avatars = class {
     return best;
   }
   // A fetcher that can reach the host, belongs to a user on one of the tracker's networks, and is idle
-  pickFetcher(tracker, host) {
+  pickFetcher(tracker, host, orBusy = false) {
     const users = this.users();
     for (const f of this.fetchers.values()) {
-      if (f.busy || !f.hosts.has(host)) {
+      if (f.busy && !orBusy || !f.hosts.has(host)) {
         continue;
       }
       const user = users.find((u) => u.name === f.userName);
@@ -438,6 +444,10 @@ var Avatars = class {
       }
     }
     return void 0;
+  }
+  hasFetcher(tracker, nick) {
+    const url = this.avatarUrlFor(tracker, nick);
+    return url !== null && this.pickFetcher(tracker, new URL(url).hostname.toLowerCase(), true) !== void 0;
   }
   timeout(id) {
     const p = this.pending.get(id);
@@ -455,6 +465,21 @@ var Avatars = class {
     if (!this.queue.has(job.key)) {
       this.queue.set(job.key, { ...job, queuedAt: this.now() });
     }
+  }
+  /** A piece of an image too big for one message; they come in order, before the result. */
+  handlePart(socketId, id, data) {
+    const p = typeof id === "string" ? this.pending.get(id) : void 0;
+    const part = toBuffer(data);
+    if (!p || p.socketId !== socketId || !part) {
+      return false;
+    }
+    const parts = p.parts ??= [];
+    const size = parts.reduce((sum, b) => sum + b.length, part.length);
+    if (size > avatarLimits.maxBytes) {
+      return false;
+    }
+    parts.push(part);
+    return true;
   }
   /** What a fetcher (or the server: null) got back. Only accepted from where the job went. */
   handleResult(socketId, result) {
@@ -502,7 +527,7 @@ var Avatars = class {
       return;
     }
     if (status === 200) {
-      const data = toBuffer(result.data);
+      const data = p.parts ? Buffer.concat(p.parts) : toBuffer(result.data);
       const kind = data && data.length <= maxBytes ? imageTypes.find((t) => t.test(data)) : void 0;
       if (data && kind) {
         this.store(
@@ -753,7 +778,7 @@ function buildUserscript(options) {
 	const HOSTS = ${JSON.stringify(hosts)};
 	const ALLOWED_PREFIXES = ${JSON.stringify(prefixes)};
 	const MIN_GAP_MS = 10000;
-	const MAX_BYTES = 512 * 1024;
+	const MAX_BYTES = 3 * 1024 * 1024;
 
 	let lastFetchAt = 0;
 
@@ -939,6 +964,14 @@ function onServerStart(api) {
         )
       )
     ],
+    // Names of the ones only a browser with the userscript can fetch
+    browserTrackers: [
+      ...new Set(
+        ctx.client.networks.flatMap(
+          (n) => n.trackers.filter((t) => avatarUrls()[t.id] && !avatarUrls()[t.id].direct).map((t) => adv.trackers.get(t.id)?.name ?? t.id)
+        )
+      )
+    ],
     avatars: avatars_default.listFor({ networks: ctx.client.networks })
   }));
   adv.rpc.register("fetcher", (ctx, args) => {
@@ -949,6 +982,10 @@ function onServerStart(api) {
       (job) => adv.push.toSocket(ctx.socketId, "fetch", job)
     );
     return true;
+  });
+  adv.rpc.register("part", (ctx, input) => {
+    const args = argsObject(input);
+    return avatars_default.handlePart(ctx.socketId, args?.id, args?.data);
   });
   adv.rpc.register("result", (ctx, args) => {
     const result = argsObject(args);
@@ -969,13 +1006,15 @@ function onServerStart(api) {
     }
     const chan = typeof args.channel === "string" ? network.channels.find((c) => c.name === args.channel) : void 0;
     const scope = !chan ? void 0 : chan.type === "query" ? { query: true } : { channel: chan.name };
+    const refresh = args.refresh === true;
+    const trackers = avatars_default.trackersFor(network, scope);
     await Promise.all(
-      avatars_default.trackersFor(network, scope).map((tracker) => {
-        avatars_default.want(tracker, nick, 1, args.refresh === true);
-        return avatars_default.settled(tracker, nick);
+      trackers.map((tracker) => {
+        avatars_default.want(tracker, nick, 1, refresh);
+        return avatars_default.settled(tracker, nick, refresh);
       })
     );
-    return true;
+    return !refresh || !trackers.some((tracker) => avatars_default.isLookingUp(tracker, nick));
   });
   adv.routes.getPublic("img", (req, res, file) => {
     if (!avatars_default.enabled || !avatarFileRegex.test(file)) {
